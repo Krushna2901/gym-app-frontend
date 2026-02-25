@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import * as XLSX from 'xlsx';
 import api from '../api/axios';
 
 export default function Members() {
@@ -7,6 +8,7 @@ export default function Members() {
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
 
   const fetchMembers = async (page = 1) => {
     setLoading(true);
@@ -36,9 +38,61 @@ export default function Members() {
     }
   };
 
+  const exportToExcel = async () => {
+    setExporting(true);
+    try {
+      // Fetch ALL members (ignore pagination)
+      const { data } = await api.get('/members', { params: { page: 1, limit: 9999, search: '' } });
+      const allMembers = data.data;
+
+      if (allMembers.length === 0) {
+        alert('No members to export.');
+        return;
+      }
+
+      // Format rows for Excel
+      const rows = allMembers.map((m, index) => ({
+        'Sr. No.':           index + 1,
+        'Full Name':         m.fullName,
+        'Mobile':            m.mobile,
+        'Email':             m.email || '-',
+        'Membership Type':   m.membershipType.charAt(0).toUpperCase() + m.membershipType.slice(1),
+        'Start Date':        m.startDate ? new Date(m.startDate).toLocaleDateString('en-IN') : '-',
+        'End Date':          m.endDate   ? new Date(m.endDate).toLocaleDateString('en-IN')   : '-',
+        'Duration (Months)': m.durationMonths || '-',
+        'Fee / Month (Rs.)': m.feePerMonth    || 0,
+        'Total Fee (Rs.)':   m.totalFee       || 0,
+        'Amount Paid (Rs.)': m.amountPaid     || 0,
+        'Remaining (Rs.)':   m.remainingAmount|| 0,
+        'Payment Status':    m.paymentStatus.charAt(0).toUpperCase() + m.paymentStatus.slice(1),
+        'Join Date':         new Date(m.createdAt).toLocaleDateString('en-IN'),
+      }));
+
+      // Create worksheet & workbook
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Members');
+
+      // Auto-fit column widths
+      const colWidths = Object.keys(rows[0]).map((key) => ({
+        wch: Math.max(key.length, ...rows.map((r) => String(r[key] ?? '').length)) + 2,
+      }));
+      ws['!cols'] = colWidths;
+
+      // Download file with today's date in filename
+      const today = new Date().toISOString().split('T')[0];
+      XLSX.writeFile(wb, `gym-members-${today}.xlsx`);
+    } catch (err) {
+      alert('Failed to export. Please try again.');
+      console.error(err);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const statusColor = (status) => {
     const map = {
-      paid: 'bg-green-100 text-green-800',
+      paid:    'bg-green-100 text-green-800',
       partial: 'bg-yellow-100 text-yellow-800',
       pending: 'bg-red-100 text-red-800',
     };
@@ -49,12 +103,39 @@ export default function Members() {
     <div>
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-3xl font-bold">Members</h1>
-        <Link
-          to="/members/new"
-          className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
-        >
-          + Add Member
-        </Link>
+        <div className="flex gap-3">
+          {/* Export Excel Button */}
+          <button
+            onClick={exportToExcel}
+            disabled={exporting}
+            className="flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {exporting ? (
+              <>
+                <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+                </svg>
+                Exporting...
+              </>
+            ) : (
+              <>
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                    d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>
+                </svg>
+                Export Excel
+              </>
+            )}
+          </button>
+
+          <Link
+            to="/members/new"
+            className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
+          >
+            + Add Member
+          </Link>
+        </div>
       </div>
 
       <input
