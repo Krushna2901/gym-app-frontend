@@ -2,6 +2,18 @@ import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 
+function addMonths(dateStr, months) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + months, d)).toISOString().slice(0, 10);
+}
+
+const DURATION_OPTIONS = [
+  { label: '1 Month', months: 1 },
+  { label: '3 Months', months: 3 },
+  { label: '6 Months', months: 6 },
+  { label: '12 Months', months: 12 },
+];
+
 export default function MemberDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -13,6 +25,15 @@ export default function MemberDetail() {
     transactionRef: '',
   });
   const [loading, setLoading] = useState(true);
+
+  // Renewal form state
+  const [showRenewForm, setShowRenewForm] = useState(false);
+  const [renewMonths, setRenewMonths] = useState(1);
+  const [renewFee, setRenewFee] = useState('');
+  const [renewPaid, setRenewPaid] = useState('');
+  const [renewMethod, setRenewMethod] = useState('cash');
+  const [renewLoading, setRenewLoading] = useState(false);
+  const [renewError, setRenewError] = useState('');
 
   const fetchMember = async () => {
     try {
@@ -31,10 +52,15 @@ export default function MemberDetail() {
 
   const handleRecordPayment = async (e) => {
     e.preventDefault();
+    const amt = parseFloat(paymentForm.amount);
+    if (!amt || amt <= 0) {
+      alert('Amount must be greater than 0.');
+      return;
+    }
     try {
       await api.post('/payments', {
         memberId: id,
-        amount: parseFloat(paymentForm.amount),
+        amount: amt,
         paymentMethod: paymentForm.paymentMethod,
         transactionRef: paymentForm.transactionRef || null,
       });
@@ -46,22 +72,47 @@ export default function MemberDetail() {
     }
   };
 
-  const handleRenew = async () => {
-    const startDate = new Date().toISOString().slice(0, 10);
-    const endDate = prompt('Enter new end date (YYYY-MM-DD):');
-    if (!endDate) return;
-    const amountPaid = parseFloat(prompt('Amount paid:') || '0');
-    const remainingAmount = parseFloat(prompt('Remaining amount:') || '0');
+  // Renewal date computation
+  const currentEnd = member?.endDate ? member.endDate.slice(0, 10) : new Date().toISOString().slice(0, 10);
+  const newStartDate = new Date().toISOString().slice(0, 10);
+  const newEndDate = addMonths(currentEnd, renewMonths);
+
+  const handleRenew = async (e) => {
+    e.preventDefault();
+    setRenewError('');
+    const fee = parseFloat(renewFee);
+    const paid = parseFloat(renewPaid);
+    if (!renewFee || isNaN(fee) || fee <= 0) {
+      setRenewError('Total fee must be greater than 0.');
+      return;
+    }
+    if (renewPaid === '' || isNaN(paid) || paid < 0) {
+      setRenewError('Amount paid must be 0 or more.');
+      return;
+    }
+    if (paid > fee) {
+      setRenewError('Amount paid cannot exceed total fee.');
+      return;
+    }
+    setRenewLoading(true);
     try {
       await api.post(`/members/${id}/renew`, {
-        startDate,
-        endDate,
-        amountPaid,
-        remainingAmount,
+        startDate: newStartDate,
+        endDate: newEndDate,
+        amountPaid: paid,
+        remainingAmount: fee - paid,
+        paymentMethod: renewMethod,
       });
+      setShowRenewForm(false);
+      setRenewFee('');
+      setRenewPaid('');
+      setRenewMonths(1);
+      setRenewError('');
       fetchMember();
     } catch (err) {
-      alert('Renewal failed');
+      setRenewError(err.response?.data?.error || 'Renewal failed.');
+    } finally {
+      setRenewLoading(false);
     }
   };
 
@@ -91,13 +142,113 @@ export default function MemberDetail() {
             Edit
           </Link>
           <button
-            onClick={handleRenew}
+            onClick={() => setShowRenewForm((v) => !v)}
             className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 cursor-pointer"
           >
-            Renew
+            {showRenewForm ? 'Cancel Renew' : 'Renew'}
           </button>
         </div>
       </div>
+
+      {/* Renewal inline form */}
+      {showRenewForm && (
+        <form onSubmit={handleRenew} className="bg-white rounded-xl shadow-sm p-6 mb-6">
+          <h2 className="text-lg font-semibold mb-4">Renew Membership</h2>
+
+          {/* Duration quick buttons */}
+          <div className="flex gap-2 mb-4">
+            {DURATION_OPTIONS.map((o) => (
+              <button
+                key={o.months}
+                type="button"
+                onClick={() => setRenewMonths(o.months)}
+                className={`px-4 py-2 rounded-full text-sm font-medium cursor-pointer ${
+                  renewMonths === o.months
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                }`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Date preview */}
+          <div className="bg-green-50 border border-green-200 rounded-lg p-3 mb-4 text-sm text-green-800">
+            New end date: <span className="font-bold">{new Date(newEndDate).toLocaleDateString('en-IN')}</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 mb-4">
+            <div>
+              <label className="block text-sm mb-1">Total Fee (Rs.) *</label>
+              <input
+                type="number"
+                step="1"
+                min="1"
+                value={renewFee}
+                onChange={(e) => setRenewFee(e.target.value)}
+                className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                placeholder="e.g. 3000"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-sm mb-1">Amount Paid (Rs.) *</label>
+              <input
+                type="number"
+                step="1"
+                min="0"
+                value={renewPaid}
+                onChange={(e) => setRenewPaid(e.target.value)}
+                className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                placeholder="e.g. 2000"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="mb-4">
+            <label className="block text-sm mb-1">Payment Method</label>
+            <div className="flex gap-2">
+              {['cash', 'upi', 'card', 'bank_transfer'].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setRenewMethod(m)}
+                  className={`px-3 py-1.5 rounded text-xs font-semibold uppercase cursor-pointer ${
+                    renewMethod === m
+                      ? 'bg-blue-800 text-white'
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+                >
+                  {m.replace('_', ' ')}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {renewError && (
+            <p className="text-red-600 text-sm mb-3">{renewError}</p>
+          )}
+
+          <div className="flex gap-3">
+            <button
+              type="submit"
+              disabled={renewLoading}
+              className="bg-blue-600 text-white px-5 py-2 rounded-lg hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+            >
+              {renewLoading ? 'Processing...' : 'Confirm Renewal'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setShowRenewForm(false); setRenewError(''); }}
+              className="px-5 py-2 text-gray-600 hover:text-gray-800 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Member info card */}
       <div className="bg-white rounded-xl shadow-sm p-6 mb-6 grid grid-cols-2 gap-4">
